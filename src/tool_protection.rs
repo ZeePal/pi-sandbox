@@ -40,6 +40,7 @@ fn protect_roots(policy: &mut FileSystemSandboxPolicy, home: &Path, cwd: &Path) 
     protect_path(policy, &pi, FileSystemAccessMode::Read)?;
     protect_path(policy, &home.join(".dotfiles/pi"), FileSystemAccessMode::Read)?;
     protect_path(policy, &pi.join("agent/auth.json"), FileSystemAccessMode::Deny)?;
+    protect_path(policy, &home.join(".gemini/antigravity-cli/antigravity-oauth-token"), FileSystemAccessMode::Deny)?;
     protect_sessions(policy, &pi.join("agent/sessions"), cwd)
 }
 
