@@ -20,8 +20,9 @@ use codex_protocol::permissions::{
     FileSystemAccessMode, FileSystemPath, FileSystemSandboxEntry, FileSystemSandboxPolicy,
     FileSystemSpecialPath, NetworkSandboxPolicy,
 };
-use codex_sandboxing::landlock::{
-    create_linux_sandbox_command_args_for_permission_profile, CODEX_LINUX_SANDBOX_ARG0,
+use codex_sandboxing::linux::{
+    create_linux_sandbox_command_args_for_permission_profile, LinuxSandboxMode,
+    CODEX_LINUX_SANDBOX_ARG0,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -74,6 +75,22 @@ struct ManagedProxyRuntime {
 }
 
 impl ManagedProxyRuntime {
+    fn prepare_sandbox(
+        &self,
+        env: &mut HashMap<String, String>,
+    ) -> Result<ManagedNetworkSandboxContext> {
+        let prepared = self
+            .proxy
+            .prepare_for_optional_environment(std::mem::take(env), None)?;
+        *env = prepared.env;
+        Ok(ManagedNetworkSandboxContext {
+            loopback_ports: prepared.sandbox_context.portable.loopback_ports,
+            // Preserve Terraform provider IPC without enabling Unix-socket routing in the proxy.
+            dangerously_allow_all_unix_sockets: true,
+            ..Default::default()
+        })
+    }
+
     async fn shutdown(self) {
         let _ = self.handle.shutdown().await;
     }
@@ -345,13 +362,15 @@ async fn execute_command_capture(
 ) -> Result<CommandCapture> {
     let sandbox_policy_cwd = workspace_root_or_cwd(&options.cwd);
     let mut env = current_env_without_proxy();
-    let mut proxy_runtime = None;
-
-    if options.net == NetMode::Restricted {
-        let proxy = start_managed_proxy(options, config, approval_manager).await?;
-        proxy.proxy.apply_to_env(&mut env);
-        proxy_runtime = Some(proxy);
-    }
+    let proxy_runtime = if options.net == NetMode::Restricted {
+        Some(start_managed_proxy(options, config, approval_manager).await?)
+    } else {
+        None
+    };
+    let managed_network = proxy_runtime
+        .as_ref()
+        .map(|proxy| proxy.prepare_sandbox(&mut env))
+        .transpose()?;
 
     let permission_profile =
         permission_profile(options.fs, options.net, &sandbox_policy_cwd, &options.cwd)?;
@@ -361,12 +380,9 @@ async fn execute_command_capture(
         &options.cwd,
         &permission_profile,
         &sandbox_policy_cwd,
-        false,
-        (options.net == NetMode::Restricted).then_some(&ManagedNetworkSandboxContext {
-            // Preserve Terraform provider IPC while keeping IP traffic proxy-routed.
-            dangerously_allow_all_unix_sockets: true,
-            ..Default::default()
-        }),
+        LinuxSandboxMode::Bubblewrap {
+            managed_network: managed_network.as_ref(),
+        },
     );
 
     let mut child = Command::new(std::env::current_exe()?);
@@ -440,13 +456,15 @@ async fn execute_command_inherit(
 ) -> Result<i32> {
     let sandbox_policy_cwd = workspace_root_or_cwd(&options.cwd);
     let mut env = current_env_without_proxy();
-    let mut proxy_runtime = None;
-
-    if options.net == NetMode::Restricted {
-        let proxy = start_managed_proxy(options, config, approval_manager).await?;
-        proxy.proxy.apply_to_env(&mut env);
-        proxy_runtime = Some(proxy);
-    }
+    let proxy_runtime = if options.net == NetMode::Restricted {
+        Some(start_managed_proxy(options, config, approval_manager).await?)
+    } else {
+        None
+    };
+    let managed_network = proxy_runtime
+        .as_ref()
+        .map(|proxy| proxy.prepare_sandbox(&mut env))
+        .transpose()?;
 
     let permission_profile =
         permission_profile(options.fs, options.net, &sandbox_policy_cwd, &options.cwd)?;
@@ -456,12 +474,9 @@ async fn execute_command_inherit(
         &options.cwd,
         &permission_profile,
         &sandbox_policy_cwd,
-        false,
-        (options.net == NetMode::Restricted).then_some(&ManagedNetworkSandboxContext {
-            // Preserve Terraform provider IPC while keeping IP traffic proxy-routed.
-            dangerously_allow_all_unix_sockets: true,
-            ..Default::default()
-        }),
+        LinuxSandboxMode::Bubblewrap {
+            managed_network: managed_network.as_ref(),
+        },
     );
 
     #[cfg(unix)]
@@ -869,8 +884,9 @@ mod tests {
             cwd,
             &profile,
             cwd,
-            false,
-            Some(&context),
+            LinuxSandboxMode::Bubblewrap {
+                managed_network: Some(&context),
+            },
         );
         let index = args
             .iter()
@@ -891,8 +907,9 @@ mod tests {
             cwd,
             &profile,
             cwd,
-            false,
-            None,
+            LinuxSandboxMode::Bubblewrap {
+                managed_network: None,
+            },
         );
         assert!(!args.iter().any(|arg| arg == "--managed-network"));
     }

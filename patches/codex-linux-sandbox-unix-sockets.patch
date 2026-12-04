@@ -1,8 +1,8 @@
 diff --git a/codex-rs/linux-sandbox/src/bwrap.rs b/codex-rs/linux-sandbox/src/bwrap.rs
-index 64262c94..7562838a 100644
+index 56ec97dd..82d26a4a 100644
 --- a/codex-rs/linux-sandbox/src/bwrap.rs
 +++ b/codex-rs/linux-sandbox/src/bwrap.rs
-@@ -259,6 +259,12 @@ pub(crate) fn create_bwrap_command_args(
+@@ -266,6 +266,12 @@ pub(crate) fn create_bwrap_command_args(
      )
  }
 
@@ -15,7 +15,7 @@ index 64262c94..7562838a 100644
  fn create_bwrap_flags_full_filesystem(command: Vec<String>, options: BwrapOptions) -> BwrapArgs {
      let mut args = vec![
          "--new-session".to_string(),
-@@ -276,8 +282,8 @@ fn create_bwrap_flags_full_filesystem(command: Vec<String>, options: BwrapOption
+@@ -283,8 +289,8 @@ fn create_bwrap_flags_full_filesystem(command: Vec<String>, options: BwrapOption
          // Always enter a fresh user namespace so root inside a container does
          // not need ambient CAP_SYS_ADMIN to create the remaining namespaces.
          "--unshare-user".to_string(),
@@ -25,7 +25,7 @@ index 64262c94..7562838a 100644
      if !options.inherit_pid_namespace {
          args.push("--unshare-pid".to_string());
      }
-@@ -355,7 +361,7 @@ fn create_bwrap_flags(
+@@ -348,7 +354,7 @@ fn create_bwrap_flags(
      if !options.inherit_pid_namespace {
          args.push("--unshare-pid".to_string());
      }
@@ -35,10 +35,10 @@ index 64262c94..7562838a 100644
          args.push("--unshare-net".to_string());
      }
 diff --git a/codex-rs/linux-sandbox/src/seccomp.rs b/codex-rs/linux-sandbox/src/seccomp.rs
-index 7c9f588b..06880768 100644
+index 210c1f4d..a51f266f 100644
 --- a/codex-rs/linux-sandbox/src/seccomp.rs
 +++ b/codex-rs/linux-sandbox/src/seccomp.rs
-@@ -158,7 +158,7 @@ fn install_filesystem_landlock_rules_on_current_thread(
+@@ -164,7 +164,7 @@ fn install_filesystem_landlock_rules_on_current_thread(
          .create()?
          .add_rules(landlock::path_beneath_rules(&["/"], access_ro))?
          .add_rules(landlock::path_beneath_rules(&["/dev/null"], access_rw))?
@@ -47,7 +47,7 @@ index 7c9f588b..06880768 100644
 
      if !writable_roots.is_empty() {
          ruleset = ruleset.add_rules(landlock::path_beneath_rules(&writable_roots, access_rw))?;
-@@ -201,23 +201,10 @@ fn install_network_seccomp_filter_on_current_thread(
+@@ -243,23 +243,10 @@ fn install_network_seccomp_filter_on_current_thread(
 
      match mode {
          NetworkSeccompMode::Restricted => {
@@ -72,16 +72,25 @@ index 7c9f588b..06880768 100644
 
              // For `socket` we allow AF_UNIX (arg0 == AF_UNIX) and deny
              // everything else.
-diff --git a/codex-rs/sandboxing/src/landlock.rs b/codex-rs/sandboxing/src/landlock.rs
-index 9d8eef0d..456c1fc0 100644
---- a/codex-rs/sandboxing/src/landlock.rs
-+++ b/codex-rs/sandboxing/src/landlock.rs
-@@ -23,7 +23,8 @@ pub fn allow_network_for_proxy(enforce_managed_network: bool) -> bool {
+diff --git a/codex-rs/sandboxing/src/linux.rs b/codex-rs/sandboxing/src/linux.rs
+index 43a30bdd..42affd13 100644
+--- a/codex-rs/sandboxing/src/linux.rs
++++ b/codex-rs/sandboxing/src/linux.rs
+@@ -12,7 +12,8 @@ use std::ffi::OsStr;
+ use std::path::Path;
+
+ /// Managed proxy and socket grants belong to bubblewrap. Legacy Landlock is a compatibility mode.
+-enum LinuxSandboxMode<'a> {
++// Keep the helper invocation available to the pi-sandbox sidecar.
++pub enum LinuxSandboxMode<'a> {
+     Bubblewrap {
+         managed_network: Option<&'a ManagedNetworkSandboxContext>,
+     },
+@@ -154,7 +155,7 @@ pub const CODEX_LINUX_SANDBOX_ARG0: &str = "codex-linux-sandbox";
  /// after parsing these arguments. The profile JSON flag is emitted before
  /// helper feature flags so the argv order matches the helper's CLI shape. See
  /// `docs/linux_sandbox.md` for the Linux semantics.
--pub(crate) fn create_linux_sandbox_command_args_for_permission_profile(
-+// Keep the helper argv builder available to the pi-sandbox sidecar.
+-fn create_linux_sandbox_command_args_for_permission_profile(
 +pub fn create_linux_sandbox_command_args_for_permission_profile(
      command: Vec<String>,
      command_cwd: &Path,
