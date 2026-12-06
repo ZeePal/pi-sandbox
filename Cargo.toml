@@ -37,3 +37,7 @@ tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev 
 
 [patch."ssh://git@github.com/openai-oss-forks/tungstenite-rs.git"]
 tungstenite = { git = "https://github.com/openai-oss-forks/tungstenite-rs", rev = "e19950ef7828cb311e6d51a6bedcebf0192e055c" }
+
+# Strip debug info from dependencies to curb target/debug bloat while keeping full debug info for pi-sandbox.
+[profile.dev.package."*"]
+debug = false
